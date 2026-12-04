@@ -14,9 +14,32 @@ let win = null;
 /** @type {Tray | null} */
 let tray = null;
 
+/** Tray/menu UI state — must persist across rebuilds of the context menu. */
+const menuState = {
+  presence: "duo",
+  style: "q",
+  catSize: "small",
+  quiet: false,
+};
+
 const PRELOAD = path.join(__dirname, "preload.cjs");
 
 const APP_ICON = path.join(__dirname, "..", "assets", "app-icon.png");
+
+function sendCommand(cmd) {
+  // Keep main-process menu state in sync before the renderer applies the change.
+  if (cmd?.type === "presence") menuState.presence = cmd.value;
+  if (cmd?.type === "style") menuState.style = cmd.value;
+  if (cmd?.type === "size") menuState.catSize = cmd.value;
+  if (cmd?.type === "quiet") menuState.quiet = Boolean(cmd.value);
+  win?.webContents.send("pet:command", cmd);
+  refreshTrayMenu();
+}
+
+function refreshTrayMenu() {
+  if (!tray) return;
+  tray.setContextMenu(buildTrayMenu());
+}
 
 function createWindow() {
   const display = screen.getPrimaryDisplay();
@@ -70,15 +93,21 @@ function buildTrayMenu() {
       submenu: [
         {
           label: "只叫小傻子",
-          click: () => win?.webContents.send("pet:command", { type: "presence", value: "solo_xiaoshazi" }),
+          type: "radio",
+          checked: menuState.presence === "solo_xiaoshazi",
+          click: () => sendCommand({ type: "presence", value: "solo_xiaoshazi" }),
         },
         {
           label: "只叫肯肯",
-          click: () => win?.webContents.send("pet:command", { type: "presence", value: "solo_kenken" }),
+          type: "radio",
+          checked: menuState.presence === "solo_kenken",
+          click: () => sendCommand({ type: "presence", value: "solo_kenken" }),
         },
         {
           label: "两只都来",
-          click: () => win?.webContents.send("pet:command", { type: "presence", value: "duo" }),
+          type: "radio",
+          checked: menuState.presence === "duo",
+          click: () => sendCommand({ type: "presence", value: "duo" }),
         },
       ],
     },
@@ -87,11 +116,15 @@ function buildTrayMenu() {
       submenu: [
         {
           label: "Q 版",
-          click: () => win?.webContents.send("pet:command", { type: "style", value: "q" }),
+          type: "radio",
+          checked: menuState.style === "q",
+          click: () => sendCommand({ type: "style", value: "q" }),
         },
         {
           label: "真 3D",
-          click: () => win?.webContents.send("pet:command", { type: "style", value: "realistic3d" }),
+          type: "radio",
+          checked: menuState.style === "realistic3d",
+          click: () => sendCommand({ type: "style", value: "realistic3d" }),
         },
       ],
     },
@@ -101,20 +134,20 @@ function buildTrayMenu() {
         {
           label: "小",
           type: "radio",
-          checked: true,
-          click: () => win?.webContents.send("pet:command", { type: "size", value: "small" }),
+          checked: menuState.catSize === "small",
+          click: () => sendCommand({ type: "size", value: "small" }),
         },
         {
           label: "中",
           type: "radio",
-          checked: false,
-          click: () => win?.webContents.send("pet:command", { type: "size", value: "medium" }),
+          checked: menuState.catSize === "medium",
+          click: () => sendCommand({ type: "size", value: "medium" }),
         },
         {
           label: "大",
           type: "radio",
-          checked: false,
-          click: () => win?.webContents.send("pet:command", { type: "size", value: "large" }),
+          checked: menuState.catSize === "large",
+          click: () => sendCommand({ type: "size", value: "large" }),
         },
       ],
     },
@@ -123,37 +156,37 @@ function buildTrayMenu() {
       submenu: [
         {
           label: "喂猫粮（小傻子抢粮）",
-          click: () => win?.webContents.send("pet:command", { type: "feed", value: "food" }),
+          click: () => sendCommand({ type: "feed", value: "food" }),
         },
         {
           label: "喂零食",
-          click: () => win?.webContents.send("pet:command", { type: "feed", value: "snack" }),
+          click: () => sendCommand({ type: "feed", value: "snack" }),
         },
         {
           label: "肯肯用猫砂桶",
-          click: () => win?.webContents.send("pet:command", { type: "litter" }),
+          click: () => sendCommand({ type: "litter" }),
         },
         { type: "separator" },
         {
           label: "肯肯背后偷袭",
-          click: () => win?.webContents.send("pet:command", { type: "duo", value: "ambush" }),
+          click: () => sendCommand({ type: "duo", value: "ambush" }),
         },
         {
           label: "贴贴互相舔毛",
-          click: () => win?.webContents.send("pet:command", { type: "duo", value: "groom" }),
+          click: () => sendCommand({ type: "duo", value: "groom" }),
         },
         {
           label: "对峙轻拍",
-          click: () => win?.webContents.send("pet:command", { type: "duo", value: "confront" }),
+          click: () => sendCommand({ type: "duo", value: "confront" }),
         },
         { type: "separator" },
         {
           label: "一起舔毛",
-          click: () => win?.webContents.send("pet:command", { type: "pose", value: "groom" }),
+          click: () => sendCommand({ type: "pose", value: "groom" }),
         },
         {
           label: "一起翻肚皮",
-          click: () => win?.webContents.send("pet:command", { type: "pose", value: "belly" }),
+          click: () => sendCommand({ type: "pose", value: "belly" }),
         },
       ],
     },
@@ -161,9 +194,8 @@ function buildTrayMenu() {
     {
       label: "安静模式",
       type: "checkbox",
-      checked: false,
-      click: (item) =>
-        win?.webContents.send("pet:command", { type: "quiet", value: item.checked }),
+      checked: menuState.quiet,
+      click: (item) => sendCommand({ type: "quiet", value: item.checked }),
     },
     { type: "separator" },
     {
@@ -208,5 +240,6 @@ ipcMain.on("pet:set-ignore-mouse", (_event, ignore) => {
 });
 
 ipcMain.on("pet:show-menu", () => {
+  // Rebuild from menuState so quiet/size/style/presence checkmarks match reality.
   tray?.popUpContextMenu(buildTrayMenu());
 });
