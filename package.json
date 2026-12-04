@@ -1,6 +1,6 @@
 {
   "name": "tw-desktop-cats",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "description": "小傻子 & 肯肯 Windows 桌宠",
   "author": "desktop-pet",
@@ -17,7 +17,8 @@
     "productName": "小傻子与肯肯",
     "copyright": "Copyright © 桌宠",
     "directories": {
-      "output": "release"
+      "output": "release",
+      "buildResources": "build"
     },
     "files": [
       "electron/**/*",
@@ -38,7 +39,7 @@
           ]
         }
       ],
-      "icon": "build/icon.ico",
+      "icon": "icon.ico",
       "artifactName": "${productName}-Setup-${version}.${ext}"
     },
     "nsis": {
@@ -47,9 +48,9 @@
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
       "shortcutName": "小傻子与肯肯",
-      "installerIcon": "build/icon.ico",
-      "uninstallerIcon": "build/icon.ico",
-      "installerHeaderIcon": "build/icon.ico",
+      "installerIcon": "icon.ico",
+      "uninstallerIcon": "icon.ico",
+      "installerHeaderIcon": "icon.ico",
       "installerLanguages": [
         "zh_CN"
       ],
