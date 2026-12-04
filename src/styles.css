@@ -1,0 +1,200 @@
+html, body {
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: transparent;
+  user-select: none;
+  font-family: "Segoe UI", "Microsoft YaHei", sans-serif;
+}
+
+#world {
+  position: relative;
+  width: 100%;
+  height: 100%;
+}
+
+#stage3d {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+}
+
+#hint {
+  position: fixed;
+  right: 12px;
+  bottom: 8px;
+  padding: 4px 8px;
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.75);
+  background: rgba(0, 0, 0, 0.35);
+  border-radius: 6px;
+  pointer-events: none;
+  opacity: 1;
+  transition: opacity 1.2s ease;
+}
+
+#hint.fade {
+  opacity: 0;
+}
+
+.cat.hitbox {
+  position: absolute;
+  /* width/height set in JS from CAT_SIZE (小/中/大) */
+  width: 96px;
+  height: 96px;
+  cursor: grab;
+  z-index: 10;
+  background: transparent;
+}
+
+.cat.hitbox:active {
+  cursor: grabbing;
+}
+
+.cat.dragging {
+  z-index: 50;
+}
+
+.cat.entering {
+  animation: enterIn 0.55s ease-out;
+}
+
+.cat.leaving {
+  animation: leaveOut 0.35s ease-in forwards;
+  pointer-events: none;
+}
+
+.prop {
+  position: absolute;
+  z-index: 1;
+  padding: 0;
+  background: transparent;
+  cursor: pointer;
+  opacity: 1;
+  transform: translate(-50%, 0);
+  transition: opacity 0.28s ease, transform 0.28s ease, left 0.22s ease;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+
+.prop.is-hidden {
+  opacity: 0;
+  pointer-events: none;
+  transform: translate(-50%, 10px);
+}
+
+.prop img.prop-sprite {
+  display: block;
+  width: auto;
+  height: var(--prop-h, 72px);
+  object-fit: contain;
+  pointer-events: none;
+  filter: drop-shadow(0 4px 10px rgba(0, 0, 0, 0.28));
+  transition: transform 0.18s ease;
+}
+
+.prop.is-flipped img.prop-sprite {
+  transform: scaleX(-1);
+}
+
+.prop.dirty img.prop-sprite {
+  filter: drop-shadow(0 0 8px rgba(217, 138, 43, 0.95)) drop-shadow(0 4px 10px rgba(0, 0, 0, 0.28));
+}
+
+.prop.feeding {
+  animation: pulseProp 0.6s ease;
+}
+
+.bubble {
+  position: absolute;
+  z-index: 20;
+  max-width: 120px;
+  padding: 4px 8px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.92);
+  color: #222;
+  font-size: 12px;
+  pointer-events: none;
+  transform: translate(-50%, -100%);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18);
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+
+.bubble.show {
+  opacity: 1;
+}
+
+@keyframes bob {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-5px); }
+}
+
+.cat.facing-left.action-walk img {
+  animation: bobFlip 0.35s ease-in-out infinite;
+}
+
+@keyframes bobFlip {
+  0%, 100% { transform: scaleX(-1) translateY(0); }
+  50% { transform: scaleX(-1) translateY(-5px); }
+}
+
+@keyframes breathe {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.02); }
+}
+
+.cat.facing-left.action-idle_sit img,
+.cat.facing-left.action-idle_loaf img {
+  animation: breatheFlip 2.4s ease-in-out infinite;
+}
+
+@keyframes breatheFlip {
+  0%, 100% { transform: scaleX(-1) scale(1); }
+  50% { transform: scaleX(-1) scale(1.02); }
+}
+
+@keyframes sleepPulse {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(0.99); }
+}
+
+.cat.facing-left.action-sleep img {
+  animation: sleepPulseFlip 3s ease-in-out infinite;
+}
+
+@keyframes sleepPulseFlip {
+  0%, 100% { transform: scaleX(-1) scale(1); }
+  50% { transform: scaleX(-1) scale(0.99); }
+}
+
+@keyframes groom {
+  0%, 100% { transform: rotate(0deg); }
+  50% { transform: rotate(-4deg); }
+}
+
+.cat.facing-left.action-groom img {
+  animation: groomFlip 0.8s ease-in-out infinite;
+}
+
+@keyframes groomFlip {
+  0%, 100% { transform: scaleX(-1) rotate(0deg); }
+  50% { transform: scaleX(-1) rotate(4deg); }
+}
+
+@keyframes enterIn {
+  from { opacity: 0; transform: translateY(40px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes leaveOut {
+  to { opacity: 0; transform: translateY(50px); }
+}
+
+@keyframes pulseProp {
+  0% { transform: translate(-50%, 0) scale(1); }
+  50% { transform: translate(-50%, 0) scale(1.08); }
+  100% { transform: translate(-50%, 0) scale(1); }
+}

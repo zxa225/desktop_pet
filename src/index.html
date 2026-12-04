@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>小傻子 & 肯肯</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div id="world">
+    <div id="stage3d"></div>
+    <div id="props"></div>
+    <div id="cats"></div>
+    <div id="bubbles"></div>
+  </div>
+  <div id="hint">托盘右键菜单 · 3D 猫可拖 · 双击撒娇</div>
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "../node_modules/three/build/three.module.js",
+      "three/addons/": "../node_modules/three/examples/jsm/"
+    }
+  }
+  </script>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

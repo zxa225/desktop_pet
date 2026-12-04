@@ -1,0 +1,18 @@
+把猫的 GLB 放到本目录，并在 manifest.json 里登记，才会加载（避免空目录探测卡住）。
+
+manifest.json 示例：
+{
+  "scanFiles": false,
+  "xiaoshazi": "xiaoshazi_q.glb",
+  "kenken": {
+    "q": "kenken_q.glb",
+    "realistic3d": "kenken_realistic3d.glb"
+  }
+}
+
+也可用：
+  "xiaoshazi": { "default": "xiaoshazi.glb" }
+
+动画片段名建议（包含即可）：idle / sit / walk / run / sleep / belly / eat / swat / pounce
+
+朝向不对时改 src/render/loadGlbCat.js 里的 yawOffset。
