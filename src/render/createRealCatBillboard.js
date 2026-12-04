@@ -65,8 +65,11 @@ export async function createRealCatBillboard(id, style = "q") {
   const boot = clips.sit?.frames?.[0] || clips.walk?.frames?.[0] || Object.values(clips)[0]?.frames?.[0];
   if (!boot) throw new Error(`no clips for ${id}_${style}`);
 
+  const clipPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 1e6);
   const mesh = makePlane(boot, h);
   const meshFade = makePlane(boot, h);
+  mesh.material.clippingPlanes = [clipPlane];
+  meshFade.material.clippingPlanes = [clipPlane];
   meshFade.visible = false;
   meshFade.material.opacity = 0;
   meshFade.material.alphaTest = 0.02;
@@ -85,6 +88,7 @@ export async function createRealCatBillboard(id, style = "q") {
     kind: "billboard",
     mesh,
     meshFade,
+    clipPlane,
     pivot,
     animator,
     clips,
@@ -111,7 +115,11 @@ function facingScaleX(root, facing) {
  */
 export function animateRealCatBillboard(root, action, timeSec, opts = {}) {
   if (!root?.userData?.mesh || !root.userData.animator) return;
-  const { mesh, meshFade, pivot, animator, baseH } = root.userData;
+  const { mesh, meshFade, clipPlane, pivot, animator, baseH } = root.userData;
+  if (clipPlane) {
+    // Keep clip plane attached permanently (avoids shader recompilation); push far away when inactive.
+    clipPlane.constant = opts.clipBottomWorldY != null ? -opts.clipBottomWorldY : 1e6;
+  }
   const facing = opts.facing ?? 1;
   const sx = facingScaleX(root, facing);
 
@@ -176,12 +184,17 @@ export function animateRealCatBillboard(root, action, timeSec, opts = {}) {
     return;
   }
 
-  // Snack leap up / jump down: crouch -> airborne stretch & pitch -> landing squash.
+  // Snack / litter leap up & jump down: crouch -> airborne stretch & pitch -> landing squash.
   // Note: mesh is inside pivot (which already applies scale.x = sx), so positive
   // rotation.z always pitches nose-UP and negative rotation.z always pitches nose-DOWN.
-  if (action === "snack_jump" || action === "snack_dismount") {
+  if (
+    action === "snack_jump" ||
+    action === "snack_dismount" ||
+    action === "litter_jump_up" ||
+    action === "litter_dismount"
+  ) {
     const t = Math.max(0, Math.min(1, opts.jumpProgress ?? 0.5));
-    const isDown = action === "snack_dismount";
+    const isDown = action === "snack_dismount" || action === "litter_dismount";
     let sy = 1;
     let sxMul = 1;
     let pitch = 0;
@@ -209,6 +222,40 @@ export function animateRealCatBillboard(root, action, timeSec, opts = {}) {
     pivot.scale.x = sx * sxMul;
     mesh.rotation.z = pitch;
     meshFade.rotation.z = pitch;
+    return;
+  }
+
+  // Dive head-first into the top-entry litter hole (bottom clipped at the bucket rim).
+  if (action === "litter_enter") {
+    const t = Math.max(0, Math.min(1, opts.jumpProgress ?? 0));
+    const dive = Math.sin(Math.min(1, t * 1.15) * Math.PI * 0.5);
+    pivot.scale.y = 1 + 0.06 * dive;
+    pivot.scale.x = sx * (1 - 0.08 * dive);
+    mesh.rotation.z = -0.26 * dive;
+    meshFade.rotation.z = mesh.rotation.z;
+    return;
+  }
+
+  // Emerge upward out of the top-entry litter hole (bottom clipped at the bucket rim).
+  if (action === "litter_emerge") {
+    const t = Math.max(0, Math.min(1, opts.jumpProgress ?? 0));
+    const settle = 1 - t;
+    pivot.scale.y = 1 + 0.04 * Math.sin(t * Math.PI);
+    pivot.scale.x = sx * (1 - 0.04 * Math.sin(t * Math.PI));
+    mesh.rotation.z = 0.09 * settle;
+    meshFade.rotation.z = mesh.rotation.z;
+    return;
+  }
+
+  // Right-front-paw scratching along the litter rim: lean nose-down toward the rim
+  // in sync with the 8-frame paw-raking cycle (fps=11 -> ~0.73s per rake).
+  if (action === "litter_scratch" || action === "litter_no_cover") {
+    const scrape = Math.sin(timeSec * 8.6);
+    const press = Math.max(0, -scrape);
+    pivot.scale.y = 1 - 0.03 * press;
+    pivot.scale.x = sx * (1 + 0.02 * press);
+    mesh.rotation.z = -0.11 - 0.045 * press;
+    meshFade.rotation.z = mesh.rotation.z;
     return;
   }
 

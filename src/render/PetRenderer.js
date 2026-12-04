@@ -25,6 +25,7 @@ export class PetRenderer {
       antialias: true,
       premultipliedAlpha: false,
     });
+    this.renderer.localClippingEnabled = true;
     this.renderer.setClearColor(0x000000, 0);
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.domElement.style.cssText =
@@ -166,14 +167,20 @@ export class PetRenderer {
       model.position.z = pos.z;
       model.position.y = pos.y;
 
+      const clipBottomWorldY =
+        cat.litterClipLift > 0
+          ? -this.viewH / 2 + GROUND_PAD + cat.litterClipLift
+          : null;
+
       animateRealCatBillboard(model, cat.action, timeSec, {
         facing: cat.facing,
         dragging: cat.dragging,
         walkDistance: cat.walkDistance || 0,
         moving: Boolean(cat.isMovingAction),
         jumpProgress: cat.jumpProgress || 0,
+        clipBottomWorldY,
       });
-      model.visible = cat.alive;
+      model.visible = cat.alive && !cat.hiddenInLitter;
     }
 
     this.renderer.render(this.scene, this.camera);

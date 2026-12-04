@@ -4,9 +4,11 @@ node_modules/
 # Electron / build
 dist/
 out/
+release/
 *.exe
 *.dll
 *.app
+!release/**/*.exe
 
 # Logs & cache
 npm-debug.log*

@@ -38,8 +38,14 @@ export class CatAgent {
     /** cumulative pixels traveled while locomoting — drives walk cycle */
     this.walkDistance = 0;
     this._lastX = this.x;
-    /** Feet lift above ground (px). Used when sitting on the snack box. */
+    /** Feet lift above ground (px). Used when sitting on the snack box or litter rim. */
     this.perchLift = 0;
+    /** When > 0, clip rendered cat sprite below this lift above ground (entering/emerging litter). */
+    this.litterClipLift = 0;
+    /** True while cat is fully inside the litter bucket doing business. */
+    this.hiddenInLitter = false;
+    this.litterRimLift = 0;
+    this.litterClipH = 0;
     this.jumpFromLift = 0;
     this.jumpToLift = 0;
     this.jumpProgress = 0;
@@ -83,6 +89,8 @@ export class CatAgent {
 
   clearPerch() {
     this.perchLift = 0;
+    this.litterClipLift = 0;
+    this.hiddenInLitter = false;
     this.jumpProgress = 0;
     this.jumpFromLift = 0;
     this.jumpToLift = 0;
@@ -144,11 +152,91 @@ export class CatAgent {
     this.say("跳下来～");
   }
 
+  /**
+   * Full top-entry litter routine:
+   * approach -> jump up -> dive inside -> poop -> emerge from top -> right-paw scratch rim -> jump down.
+   * @param {number} litterCenterX
+   * @param {number} rimHeightPx
+   */
+  startLitterUse(litterCenterX, rimHeightPx) {
+    if (this.dragging || this.busy) return;
+    if (this.isLitterAction) return;
+    const holeX = clamp(litterCenterX - CAT_SIZE / 2, 0, this.world.width - CAT_SIZE);
+    const fromLeft = this.x + CAT_SIZE / 2 <= litterCenterX;
+    const takeoffSide = fromLeft ? -1 : 1;
+    const takeoffX = clamp(
+      holeX + takeoffSide * Math.max(CAT_SIZE * 0.56, 52),
+      8,
+      this.world.width - CAT_SIZE - 8
+    );
+    const rimLift = Math.max(30, rimHeightPx);
+    this.litterHoleX = holeX;
+    // Slight leftward offset + facing=1 puts Kenken's foreground right front paw directly over the right rim.
+    this.litterGrateX = clamp(
+      holeX - Math.round(CAT_SIZE * 0.06),
+      8,
+      this.world.width - CAT_SIZE - 8
+    );
+    this.litterRimLift = rimLift;
+    this.litterClipH = Math.round(rimLift * 1.06);
+    this.litterClipLift = 0;
+    this.hiddenInLitter = false;
+    this.targetX = takeoffX;
+    this.facing = takeoffX >= this.x ? 1 : -1;
+    const dist = Math.abs(this.x - takeoffX);
+    const walkDur = clamp((dist / Math.max(40, this.speed * 1.25)) * 1000 + 1400, 2600, 12000);
+    this.setAction("litter_approach", walkDur);
+    this.say("去上个厕所");
+  }
+
+  beginLitterJumpUp() {
+    this.jumpFromLift = this.perchLift;
+    this.jumpToLift = this.litterRimLift || Math.round(CAT_SIZE * 0.68);
+    this.jumpFromX = this.x;
+    this.jumpToX = this.litterHoleX ?? this.targetX;
+    this.facing = this.jumpToX >= this.jumpFromX ? 1 : -1;
+    this.jumpProgress = 0;
+    this.jumpDuration = 0.62;
+    this.litterClipLift = 0;
+    this.hiddenInLitter = false;
+    this.setAction("litter_jump_up", Math.round(this.jumpDuration * 1000) + 180);
+  }
+
+  beginLitterDismount() {
+    if (this.dragging) return;
+    if (this.action === "litter_dismount") return;
+    this.litterClipLift = 0;
+    this.hiddenInLitter = false;
+    const liftNow = Math.max(this.perchLift, this.litterRimLift, this.jumpToLift);
+    if (liftNow <= 1) {
+      this.clearPerch();
+      this.setAction("idle_sit", 1600);
+      return;
+    }
+    this.jumpFromLift = Math.max(liftNow, 28);
+    this.jumpToLift = 0;
+    this.jumpProgress = 0;
+    this.jumpDuration = 0.62;
+    this.dismountFromX = this.x;
+    const hopDist = Math.max(CAT_SIZE * 0.72, 66);
+    let hopDir = this.facing >= 0 ? 1 : -1;
+    if (hopDir > 0 && this.x + hopDist > this.world.width - CAT_SIZE - 16) hopDir = -1;
+    if (hopDir < 0 && this.x - hopDist < 16) hopDir = 1;
+    this.facing = hopDir;
+    this.dismountToX = clamp(
+      this.x + hopDir * hopDist,
+      12,
+      this.world.width - CAT_SIZE - 12
+    );
+    this.setAction("litter_dismount", Math.round(this.jumpDuration * 1000) + 160);
+  }
+
   syncDom() {
     this.el.style.width = `${CAT_SIZE}px`;
     this.el.style.height = `${CAT_SIZE}px`;
     this.el.style.left = `${this.x}px`;
     this.el.style.top = `${this.displayY()}px`;
+    this.el.style.pointerEvents = this.hiddenInLitter ? "none" : "";
     this.el.classList.toggle("dragging", this.dragging);
   }
 
@@ -170,8 +258,21 @@ export class CatAgent {
   setAction(action, durationMs = 2000) {
     if (this.dragging) return;
     // Hard guard: never walk/idle floating in mid-air if switched out of a perch action.
-    const perchActions = ["snack_approach", "snack_jump", "snack_sit", "snack_dismount"];
-    if (!perchActions.includes(action) && this.perchLift > 0) {
+    const perchActions = [
+      "snack_approach",
+      "snack_jump",
+      "snack_sit",
+      "snack_dismount",
+      "litter_approach",
+      "litter_jump_up",
+      "litter_enter",
+      "litter_inside",
+      "litter_emerge",
+      "litter_scratch",
+      "litter_dismount",
+      "litter_no_cover",
+    ];
+    if (!perchActions.includes(action) && (this.perchLift !== 0 || this.litterClipLift > 0 || this.hiddenInLitter)) {
       this.clearPerch();
     }
     this.action = action;
@@ -179,7 +280,7 @@ export class CatAgent {
     if (action === "walk") {
       const margin = 40;
       this.targetX = rand(margin, Math.max(margin + 10, this.world.width - CAT_SIZE - margin));
-      this.facing = this.targetX >= this.x ? 1 : -1;
+      this.faceToward(this.targetX + CAT_SIZE / 2, 8);
     }
     if (action === "aff_belly_up") this.say("rua？");
     if (action === "aff_rub_feet") this.say("脚");
@@ -187,7 +288,35 @@ export class CatAgent {
   }
 
   lookAt(x) {
-    this.facing = x >= this.x + CAT_SIZE / 2 ? 1 : -1;
+    this.faceToward(x);
+  }
+
+  /**
+   * Face a world X with hysteresis so tiny position noise never flips the sprite.
+   * @param {number} worldX
+   * @param {number} [deadzonePx]
+   */
+  faceToward(worldX, deadzonePx = 14) {
+    const center = this.x + CAT_SIZE / 2;
+    const dx = worldX - center;
+    if (dx > deadzonePx) this.facing = 1;
+    else if (dx < -deadzonePx) this.facing = -1;
+  }
+
+  /**
+   * Move toward a target without overshooting (avoids left/right sprite flicker).
+   * Returns signed step taken.
+   */
+  stepToward(targetX, speedPx, dt) {
+    const dx = targetX - this.x;
+    if (Math.abs(dx) < 0.5) {
+      this.x = targetX;
+      return 0;
+    }
+    this.faceToward(targetX + CAT_SIZE / 2, 8);
+    const step = Math.min(Math.abs(dx), Math.max(0, speedPx) * dt);
+    this.x += Math.sign(dx) * step;
+    return step;
   }
 
   forceAffection() {
@@ -260,11 +389,25 @@ export class CatAgent {
       "aff_rub_feet",
       "hint_snack_box",
       "snack_approach",
+      "litter_approach",
     ].includes(this.action);
   }
 
   get isSnackPerchAction() {
     return ["snack_approach", "snack_jump", "snack_sit", "snack_dismount"].includes(this.action);
+  }
+
+  get isLitterAction() {
+    return [
+      "litter_approach",
+      "litter_jump_up",
+      "litter_enter",
+      "litter_inside",
+      "litter_emerge",
+      "litter_scratch",
+      "litter_dismount",
+      "litter_no_cover",
+    ].includes(this.action);
   }
 
   /**
@@ -279,11 +422,8 @@ export class CatAgent {
       this.syncDom();
       return true;
     }
-    const dir = Math.sign(dx);
-    this.facing = dir;
-    const step = Math.min(Math.abs(dx), this.speed * speedMult * dt);
-    this.x += dir * step;
-    this.walkDistance += step;
+    const stepped = this.stepToward(clamped, this.speed * speedMult, dt);
+    this.walkDistance += Math.abs(stepped);
     this.syncDom();
     return false;
   }
@@ -306,9 +446,7 @@ export class CatAgent {
     const xBefore = this.x;
 
     if (this.action === "walk") {
-      const dir = Math.sign(this.targetX - this.x) || this.facing;
-      this.facing = dir;
-      this.x += dir * this.speed * dt;
+      this.stepToward(this.targetX, this.speed, dt);
       if (Math.abs(this.x - this.targetX) < 4) {
         this.x = this.targetX;
         this.setAction(Math.random() < 0.5 ? "idle_sit" : "idle_loaf", rand(2000, 5000));
@@ -319,12 +457,16 @@ export class CatAgent {
         20,
         this.world.width - CAT_SIZE - 20
       );
-      this.facing = footX >= this.x ? 1 : -1;
-      this.x += Math.sign(footX - this.x) * this.speed * 1.25 * dt;
+      this.faceToward(footX + CAT_SIZE / 2, 18);
+      this.stepToward(footX, this.speed * 1.25, dt);
     } else if (this.action === "curious_check") {
-      const tx = ctx.motionX ?? this.targetX;
-      this.facing = tx >= this.x ? 1 : -1;
-      this.x += Math.sign(tx - this.x) * this.speed * 1.4 * dt;
+      const tx = clamp(
+        (ctx.motionX ?? this.targetX + CAT_SIZE / 2) - CAT_SIZE / 2,
+        20,
+        this.world.width - CAT_SIZE - 20
+      );
+      this.faceToward(tx + CAT_SIZE / 2, 18);
+      this.stepToward(tx, this.speed * 1.4, dt);
       if (Math.abs(this.x - tx) < 10 && now > this.actionUntil - 500) {
         this.setAction("idle_sit", 2000);
       }
@@ -336,8 +478,7 @@ export class CatAgent {
         if (this.eatFacing) this.facing = this.eatFacing;
         this.setAction("hint_lick_bowl", 3500);
       } else {
-        this.facing = dx >= 0 ? 1 : -1;
-        this.x += Math.sign(dx) * this.speed * 1.55 * dt;
+        this.stepToward(tx, this.speed * 1.55, dt);
       }
     } else if (this.action === "hint_snack_box" || this.action === "snack_approach") {
       const tx =
@@ -345,20 +486,19 @@ export class CatAgent {
           ? this.targetX
           : (ctx.snackX ?? this.world.width * 0.72) - CAT_SIZE / 2;
       const dx = tx - this.x;
-      this.facing = dx >= 0 ? 1 : -1;
       if (Math.abs(dx) <= 8) {
         this.x = tx;
         if (this.action === "snack_approach") {
           this.jumpFromLift = this.perchLift;
           this.jumpFromX = this.x;
           this.jumpToX = this.snackLidX ?? this.targetX;
-          this.facing = this.jumpToX >= this.jumpFromX ? 1 : -1;
+          this.faceToward(this.jumpToX + CAT_SIZE / 2, 8);
           this.jumpProgress = 0;
           this.jumpDuration = 0.62;
           this.setAction("snack_jump", Math.round(this.jumpDuration * 1000) + 160);
         }
       } else {
-        this.x += Math.sign(dx) * this.speed * (this.action === "snack_approach" ? 1.4 : 1) * dt;
+        this.stepToward(tx, this.speed * (this.action === "snack_approach" ? 1.4 : 1), dt);
       }
     } else if (this.action === "snack_jump" || this.action === "snack_dismount") {
       this.jumpProgress = Math.min(1, this.jumpProgress + dt / Math.max(0.25, this.jumpDuration));
@@ -419,19 +559,162 @@ export class CatAgent {
     } else if (this.action === "snack_sit") {
       this.perchLift = Math.max(this.jumpToLift, 28);
       this.x = this.snackLidX ?? this.targetX;
+    } else if (this.action === "litter_approach") {
+      const tx = this.targetX;
+      const dx = tx - this.x;
+      if (Math.abs(dx) <= 8) {
+        this.x = tx;
+        this.beginLitterJumpUp();
+      } else {
+        this.stepToward(tx, this.speed * 1.25, dt);
+      }
+    } else if (this.action === "litter_jump_up") {
+      this.jumpProgress = Math.min(1, this.jumpProgress + dt / Math.max(0.25, this.jumpDuration));
+      const t = this.jumpProgress;
+      const fromX = this.jumpFromX ?? this.x;
+      const toX = this.jumpToX ?? this.litterHoleX ?? this.targetX;
+      if (t < 0.16) {
+        this.perchLift = this.jumpFromLift;
+        this.x = fromX;
+      } else if (t < 0.86) {
+        const u = (t - 0.16) / 0.7;
+        const apex = this.jumpToLift + Math.max(24, this.jumpToLift * 0.36);
+        this.perchLift =
+          (1 - u) * (1 - u) * this.jumpFromLift +
+          2 * (1 - u) * u * apex +
+          u * u * this.jumpToLift;
+        this.x = fromX + (toX - fromX) * u;
+      } else {
+        this.perchLift = this.jumpToLift;
+        this.x = toX;
+      }
+      if (t >= 1) {
+        // Landed on rim -> dive down into the top-entry hole.
+        this.x = toX;
+        this.targetX = toX;
+        this.jumpFromLift = this.litterRimLift || this.jumpToLift;
+        this.jumpToLift = -Math.round(CAT_SIZE * 0.12);
+        this.perchLift = this.jumpFromLift;
+        this.litterClipLift = this.litterClipH || Math.round(CAT_SIZE * 0.72);
+        this.jumpProgress = 0;
+        this.jumpDuration = 0.85;
+        this.setAction("litter_enter", Math.round(this.jumpDuration * 1000) + 180);
+      }
+    } else if (this.action === "litter_enter") {
+      this.jumpProgress = Math.min(1, this.jumpProgress + dt / Math.max(0.3, this.jumpDuration));
+      const t = this.jumpProgress;
+      const ease = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+      this.x = this.litterHoleX ?? this.x;
+      this.perchLift = this.jumpFromLift + (this.jumpToLift - this.jumpFromLift) * ease;
+      this.litterClipLift = this.litterClipH || Math.round(CAT_SIZE * 0.72);
+      if (t >= 1) {
+        // Fully inside the bucket doing business.
+        this.hiddenInLitter = true;
+        this.perchLift = this.litterRimLift || Math.round(CAT_SIZE * 0.68);
+        this.setAction("litter_inside", 2300);
+        this.say("……（拉屎中）", 1900);
+        ctx.onLitterPoop?.(this);
+      }
+    } else if (this.action === "litter_inside") {
+      this.hiddenInLitter = true;
+      this.x = this.litterHoleX ?? this.x;
+      this.perchLift = this.litterRimLift || Math.round(CAT_SIZE * 0.68);
+    } else if (this.action === "litter_emerge") {
+      this.jumpProgress = Math.min(1, this.jumpProgress + dt / Math.max(0.35, this.jumpDuration));
+      const t = this.jumpProgress;
+      const fromX = this.litterHoleX ?? this.x;
+      const toX = this.litterGrateX ?? fromX;
+      // Rise smoothly out of the top hole, bottom clipped at the rim.
+      const ease = 1 - Math.pow(1 - t, 2.6);
+      this.facing = 1;
+      this.hiddenInLitter = false;
+      this.litterClipLift = this.litterClipH || Math.round(CAT_SIZE * 0.72);
+      this.perchLift = this.jumpFromLift + (this.jumpToLift - this.jumpFromLift) * ease;
+      this.x = fromX + (toX - fromX) * ease;
+      if (t >= 1) {
+        this.litterClipLift = 0;
+        this.perchLift = this.litterRimLift || this.jumpToLift;
+        this.x = toX;
+        this.targetX = toX;
+        this.facing = 1;
+        this.setAction("litter_scratch", 2800);
+        this.say("扒拉扒拉", 1800);
+      }
+    } else if (this.action === "litter_scratch" || this.action === "litter_no_cover") {
+      this.litterClipLift = 0;
+      this.hiddenInLitter = false;
+      this.facing = 1; // Unflipped sprite lifts cat's RIGHT front paw.
+      this.perchLift = Math.max(this.litterRimLift || this.jumpToLift, 30);
+      const baseX = this.litterGrateX ?? this.targetX ?? this.x;
+      this.x = baseX + Math.sin(now / 140) * Math.max(1.5, CAT_SIZE * 0.018);
+    } else if (this.action === "litter_dismount") {
+      this.litterClipLift = 0;
+      this.hiddenInLitter = false;
+      this.jumpProgress = Math.min(1, this.jumpProgress + dt / Math.max(0.25, this.jumpDuration));
+      const t = this.jumpProgress;
+      const fromX = this.dismountFromX ?? this.x;
+      const toX = this.dismountToX ?? this.x;
+      if (t < 0.16) {
+        this.perchLift = this.jumpFromLift;
+        this.x = fromX;
+      } else if (t < 0.86) {
+        const u = (t - 0.16) / 0.7;
+        const apex = this.jumpFromLift + Math.max(22, this.jumpFromLift * 0.34);
+        this.perchLift =
+          (1 - u) * (1 - u) * this.jumpFromLift + 2 * (1 - u) * u * apex;
+        this.x = fromX + (toX - fromX) * u;
+      } else {
+        this.perchLift = 0;
+        this.x = toX;
+      }
+      if (t >= 1) {
+        this.x = this.dismountToX ?? this.x;
+        this.clearPerch();
+        this.setAction("idle_sit", 1800);
+        this.say("上完就走");
+        ctx.onLitterDone?.(this);
+      }
     }
 
     if (this.isMovingAction) {
       this.walkDistance += Math.abs(this.x - xBefore);
     }
 
-    const locomotionHold = ["walk", "aff_rub_feet", "curious_check", "feeder_rush", "snack_approach"];
-    const jumpHold = ["snack_jump", "snack_dismount"];
+    const locomotionHold = [
+      "walk",
+      "aff_rub_feet",
+      "curious_check",
+      "feeder_rush",
+      "snack_approach",
+      "litter_approach",
+    ];
+    const jumpHold = [
+      "snack_jump",
+      "snack_dismount",
+      "litter_jump_up",
+      "litter_enter",
+      "litter_emerge",
+      "litter_dismount",
+    ];
     if (now >= this.actionUntil && !locomotionHold.includes(this.action) && !jumpHold.includes(this.action)) {
       if (this.action === "snack_sit") {
         this.beginSnackDismount();
+      } else if (this.action === "litter_inside") {
+        // Done pooping -> climb out of top hole facing right.
+        this.hiddenInLitter = false;
+        this.facing = 1;
+        this.x = this.litterHoleX ?? this.x;
+        this.jumpFromLift = -Math.round(CAT_SIZE * 0.1);
+        this.jumpToLift = this.litterRimLift || Math.round(CAT_SIZE * 0.68);
+        this.perchLift = this.jumpFromLift;
+        this.litterClipLift = this.litterClipH || Math.round(CAT_SIZE * 0.72);
+        this.jumpProgress = 0;
+        this.jumpDuration = 0.95;
+        this.setAction("litter_emerge", Math.round(this.jumpDuration * 1000) + 180);
+      } else if (this.action === "litter_scratch" || this.action === "litter_no_cover") {
+        this.beginLitterDismount();
       } else {
-        if (!this.isSnackPerchAction) this.clearPerch();
+        if (!this.isSnackPerchAction && !this.isLitterAction) this.clearPerch();
         this.pickIdle(ctx);
       }
     } else if (now >= this.actionUntil && locomotionHold.includes(this.action)) {
@@ -448,6 +731,9 @@ export class CatAgent {
         this.jumpProgress = 0;
         this.jumpDuration = 0.62;
         this.setAction("snack_jump", Math.round(this.jumpDuration * 1000) + 160);
+      } else if (this.action === "litter_approach") {
+        this.x = this.targetX;
+        this.beginLitterJumpUp();
       } else this.pickIdle(ctx);
     }
 
@@ -476,10 +762,10 @@ export class CatAgent {
       return;
     }
     if (this.id === "kenken" && this.toilet > 80 && Math.random() < 0.25) {
-      this.setAction("litter_no_cover", 4000);
-      this.say("上完就走");
       this.toilet = 10;
-      ctx.onLitterDirty?.(this);
+      const litterX = ctx.onLitterStart?.(this) ?? this.x + CAT_SIZE / 2;
+      const rimH = ctx.litterRimH ?? Math.round(CAT_SIZE * 0.68);
+      this.startLitterUse(litterX, rimH);
       return;
     }
 

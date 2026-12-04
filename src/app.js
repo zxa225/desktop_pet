@@ -94,7 +94,15 @@ function createProp(id, label, imgSrc, xRatio, sizeRatio = 0.78) {
     if (sticky) return;
     clearHide();
     el.classList.add("is-hidden");
-    el.classList.remove("feeding", "dirty");
+    el.classList.remove("feeding", "dirty", "shaking");
+  };
+
+  /** Force-hide even while sticky — used when another exclusive prop takes over. */
+  const forceHide = () => {
+    clearHide();
+    sticky = false;
+    el.classList.add("is-hidden");
+    el.classList.remove("feeding", "dirty", "shaking");
   };
 
   /**
@@ -157,6 +165,7 @@ function createProp(id, label, imgSrc, xRatio, sizeRatio = 0.78) {
     setSrc,
     show,
     hide,
+    forceHide,
     pulse,
     markDirty,
     clean,
@@ -177,6 +186,45 @@ const props = {
   snack: createProp("snack", "零食盒", "../assets/props/snack.png", 0.72, 0.62),
   litter: createProp("litter", "猫砂桶", "../assets/props/litter.png", 0.88, 0.88),
 };
+
+/** Snack box is held sticky while Xiaoshazi is approaching / perched / dismounting. */
+let snackHeldForPerch = false;
+/** Feeder stays sticky until every cat finishes the meal (rush / lick / bully). */
+let feederHeldForMeal = false;
+/** Litter bucket stays visible while a cat is using it, then auto-hides. */
+let litterHeldForUse = false;
+let lastScrapeFxAt = 0;
+
+/**
+ * Only one desktop prop may be visible at a time.
+ * Showing feeder/snack/litter force-hides the other two and clears their sticky holds.
+ * @param {"feeder"|"snack"|"litter"} id
+ */
+function exclusiveProp(id) {
+  for (const [key, prop] of Object.entries(props)) {
+    if (key === id) continue;
+    prop.forceHide();
+  }
+  if (id !== "feeder") feederHeldForMeal = false;
+  if (id !== "snack") snackHeldForPerch = false;
+  if (id !== "litter") litterHeldForUse = false;
+
+  // Soft-cancel perch/litter if another prop takes the stage.
+  if (id !== "snack") {
+    const xs = presence.get?.("xiaoshazi");
+    if (xs?.isSnackPerchAction) {
+      xs.clearPerch?.();
+      if (!xs.dragging) xs.setAction?.("idle_sit", 1200);
+    }
+  }
+  if (id !== "litter") {
+    const kk = presence.get?.("kenken");
+    if (kk?.isLitterAction) {
+      kk.clearPerch?.();
+      if (!kk.dragging) kk.setAction?.("idle_sit", 1200);
+    }
+  }
+}
 
 props.feeder.el.addEventListener("click", () => feedFood());
 props.snack.el.addEventListener("click", () => feedSnack());
@@ -241,6 +289,7 @@ function isFeederMealAction(cat) {
 
 /** Home the feeder, keep it sticky until the meal fully ends. */
 function prepareFeederMeal() {
+  exclusiveProp("feeder");
   props.feeder.setSrc(FEEDER_FULL_SRC);
   props.feeder.resetX();
   props.feeder.holdSticky();
@@ -274,9 +323,50 @@ function snackPerchHeight() {
   return Math.round(CAT_SIZE * 0.55);
 }
 
+function litterRimHeight() {
+  // Top-entry lid / grate platform height (~77% of litter sprite height 0.88 * CAT_SIZE).
+  return Math.round(CAT_SIZE * 0.68);
+}
+
+/**
+ * Place the litter bucket a short walking distance from Kenken so he walks over,
+ * jumps up, climbs inside, poops, emerges, scratches the rim, and jumps off.
+ * @param {import("./core/CatAgent.js").CatAgent} cat
+ */
+function placeLitterForCat(cat) {
+  const w = getWorld();
+  const margin = Math.max(88, Math.round(CAT_SIZE * 1.1));
+  const walkDist = Math.max(130, Math.round(CAT_SIZE * 1.55));
+  const catCenter = cat.x + CAT_SIZE / 2;
+  let dir = cat.facing >= 0 ? 1 : -1;
+  let tx = catCenter + dir * walkDist;
+  if (tx < margin || tx > w.width - margin) {
+    dir = -dir;
+    tx = catCenter + dir * walkDist;
+  }
+  tx = Math.max(margin, Math.min(w.width - margin, tx));
+  exclusiveProp("litter");
+  props.litter.el.classList.remove("dirty", "shaking");
+  props.litter.setX(tx);
+  props.litter.holdSticky();
+  litterHeldForUse = true;
+  return props.litter.x();
+}
+
+function triggerKenkenLitter() {
+  const kk = presence.get("kenken");
+  if (!kk || kk.dragging || kk.isLitterAction) return;
+  if (duo.active) duo.interrupt(presence.list());
+  kk.toilet = 10;
+  const litterX = placeLitterForCat(kk);
+  kk.startLitterUse(litterX, litterRimHeight());
+}
+
 function feedSnack() {
   if (duo.active) duo.interrupt(presence.list());
+  exclusiveProp("snack");
   props.snack.show(14000);
+  snackHeldForPerch = true;
   broadcastMotion(props.snack.x(), "snack");
   const xs = presence.get("xiaoshazi");
   const kk = presence.get("kenken");
@@ -340,12 +430,16 @@ document.addEventListener("contextmenu", (e) => {
 
 // click empty desktop area: ignore mouse passthrough experiment — keep interactive for props/cats
 let lastTick = performance.now();
-/** Snack box is held sticky while Xiaoshazi is approaching / perched / dismounting. */
-let snackHeldForPerch = false;
-/** Feeder stays sticky until every cat finishes the meal (rush / lick / bully). */
-let feederHeldForMeal = false;
-/** Litter bucket stays visible while a cat is using it, then auto-hides. */
-let litterHeldForUse = false;
+
+/** Spawn tiny rim-scrape sparks / litter grains where Kenken's right paw rakes the bucket edge. */
+function spawnLitterScrapeFx() {
+  const host = props.litter.el;
+  if (!host || host.classList.contains("is-hidden")) return;
+  const fx = document.createElement("div");
+  fx.className = "litter-scrape-fx";
+  host.appendChild(fx);
+  setTimeout(() => fx.remove(), 460);
+}
 
 function tick(now) {
   const dt = Math.min(0.05, (now - lastTick) / 1000);
@@ -356,29 +450,29 @@ function tick(now) {
     pointerX,
     snackX: props.snack.x(),
     snackPerchH: snackPerchHeight(),
+    litterX: props.litter.x(),
+    litterRimH: litterRimHeight(),
     motionX: lastMotion.x,
     onNeedFeeder: (cat) => {
+      exclusiveProp("feeder");
       props.feeder.setSrc(FEEDER_EMPTY_SRC);
       if (cat) placeFeederBesideCat(cat);
       props.feeder.holdSticky();
       feederHeldForMeal = true;
     },
     onNeedSnack: () => {
+      exclusiveProp("snack");
       props.snack.show(14000);
+      snackHeldForPerch = true;
     },
-    onLitterDirty: (cat) => {
-      if (cat) {
-        const w = getWorld();
-        const margin = Math.max(48, Math.round(CAT_SIZE * 0.5));
-        const sep = CAT_SIZE * 0.6;
-        const dir = cat.facing >= 0 ? 1 : -1;
-        let tx = cat.x + CAT_SIZE / 2 + dir * sep;
-        if (tx < margin || tx > w.width - margin) tx = cat.x + CAT_SIZE / 2 - dir * sep;
-        props.litter.setX(tx);
-      }
-      props.litter.markDirty(6000);
-      litterHeldForUse = true;
-      props.litter.holdSticky();
+    onLitterStart: (cat) => placeLitterForCat(cat),
+    onLitterPoop: () => {
+      props.litter.el.classList.add("dirty");
+    },
+    onLitterDone: () => {
+      litterHeldForUse = false;
+      props.litter.el.classList.remove("shaking");
+      props.litter.releaseStickyHide(900);
     },
     onSnackDismountDone: () => {
       snackHeldForPerch = false;
@@ -392,6 +486,7 @@ function tick(now) {
   }
 
   // Snack stays until Xiaoshazi finishes jumping down — never vanish under her.
+  // If another exclusive prop took over, snackHeldForPerch was cleared already.
   const xs = presence.get("xiaoshazi");
   if (xs?.isSnackPerchAction) {
     snackHeldForPerch = true;
@@ -418,14 +513,23 @@ function tick(now) {
     props.feeder.releaseStickyHide(1200);
   }
 
-  // Keep litter bucket visible only while a cat is using it, then fade out automatically.
-  const litterActive = cats.some((c) => c.action === "litter_no_cover");
-  if (litterActive) {
+  // Keep litter bucket visible through the whole routine, shake while inside/scratching,
+  // then auto-hide cleanly once Kenken hops off.
+  const litterCat = cats.find((c) => c.isLitterAction);
+  if (litterCat) {
     litterHeldForUse = true;
     props.litter.holdSticky();
+    const shaking =
+      litterCat.action === "litter_inside" || litterCat.action === "litter_scratch";
+    props.litter.el.classList.toggle("shaking", shaking);
+    if (litterCat.action === "litter_scratch" && now - lastScrapeFxAt > 440) {
+      lastScrapeFxAt = now;
+      spawnLitterScrapeFx();
+    }
   } else if (litterHeldForUse) {
     litterHeldForUse = false;
-    props.litter.releaseStickyHide(1800);
+    props.litter.el.classList.remove("shaking");
+    props.litter.releaseStickyHide(900);
   }
 
   // Meals: feeder stays put — only flip the open bowl toward the eater.
@@ -463,6 +567,10 @@ async function boot() {
       if (cmd.type === "size") applyCatSize(cmd.value);
       if (cmd.type === "feed" && cmd.value === "food") feedFood();
       if (cmd.type === "feed" && cmd.value === "snack") feedSnack();
+      if (cmd.type === "litter") {
+        if (!presence.get("kenken")) await applyPresence("duo");
+        triggerKenkenLitter();
+      }
       if (cmd.type === "feeder") feedFood();
       if (cmd.type === "quiet") state.quiet = Boolean(cmd.value);
       if (cmd.type === "duo") {

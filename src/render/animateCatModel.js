@@ -176,12 +176,41 @@ export function animateCatModel(root, action, timeSec, opts = {}) {
       rig.body.position.y = root.userData.base.bodyY + 0.1 + Math.abs(Math.sin(t * 6)) * 0.08;
       break;
     }
-    case "litter_no_cover": {
-      rig.legBL.rotation.x = 1.1;
-      rig.legBR.rotation.x = 1.1;
-      rig.body.position.y = root.userData.base.bodyY - 0.16;
+    case "litter_jump_up":
+    case "litter_dismount": {
+      rig.body.rotation.x = -0.4;
+      rig.legFL.rotation.x = -0.75;
+      rig.legFR.rotation.x = -0.75;
+      rig.legBL.rotation.x = 0.85;
+      rig.legBR.rotation.x = 0.85;
+      rig.body.position.y = root.userData.base.bodyY + 0.08 + Math.abs(Math.sin(t * 6)) * 0.06;
+      break;
+    }
+    case "litter_enter": {
       rig.body.rotation.x = 0.35;
-      rig.head.rotation.x = 0.4;
+      rig.head.rotation.x = 0.3;
+      rig.body.position.y = root.userData.base.bodyY - 0.14;
+      break;
+    }
+    case "litter_emerge": {
+      const u = Math.min(1, Math.max(0, (t % 2) / 1.2));
+      rig.body.position.y = root.userData.base.bodyY - 0.22 + u * 0.28;
+      rig.body.rotation.x = -0.2 + u * 0.15;
+      rig.legFL.rotation.x = -0.45;
+      rig.legFR.rotation.x = -0.45;
+      break;
+    }
+    case "litter_scratch":
+    case "litter_no_cover": {
+      // Right front paw scratching the rim while left front paw stays planted.
+      const dig = Math.sin(t * 10);
+      rig.body.position.y = root.userData.base.bodyY - 0.08;
+      rig.body.rotation.x = -0.15;
+      rig.head.rotation.x = 0.15;
+      rig.legFR.rotation.x = -0.95 - dig * 0.55;
+      rig.legFL.rotation.x = 0.1;
+      rig.legBL.rotation.x = 0.8;
+      rig.legBR.rotation.x = 0.8;
       break;
     }
     case "eaten_away": {

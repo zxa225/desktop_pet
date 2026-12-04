@@ -16,6 +16,8 @@ let tray = null;
 
 const PRELOAD = path.join(__dirname, "preload.cjs");
 
+const APP_ICON = path.join(__dirname, "..", "assets", "app-icon.png");
+
 function createWindow() {
   const display = screen.getPrimaryDisplay();
   const { width, height } = display.workAreaSize;
@@ -26,6 +28,7 @@ function createWindow() {
     y,
     width,
     height,
+    icon: APP_ICON,
     frame: false,
     transparent: true,
     backgroundColor: "#00000000",
@@ -126,6 +129,10 @@ function buildTrayMenu() {
           label: "喂零食",
           click: () => win?.webContents.send("pet:command", { type: "feed", value: "snack" }),
         },
+        {
+          label: "肯肯用猫砂桶",
+          click: () => win?.webContents.send("pet:command", { type: "litter" }),
+        },
         { type: "separator" },
         {
           label: "肯肯背后偷袭",
@@ -167,10 +174,9 @@ function buildTrayMenu() {
 }
 
 function createTray() {
-  const iconPath = path.join(__dirname, "..", "assets", "cats", "kenken_q.jpg");
-  let image = nativeImage.createFromPath(iconPath);
+  let image = nativeImage.createFromPath(APP_ICON);
   if (!image.isEmpty()) {
-    image = image.resize({ width: 16, height: 16 });
+    image = image.resize({ width: 16, height: 16, quality: "best" });
   }
   tray = new Tray(image.isEmpty() ? nativeImage.createEmpty() : image);
   tray.setToolTip("小傻子 & 肯肯");

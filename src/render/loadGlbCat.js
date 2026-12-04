@@ -24,7 +24,14 @@ const ACTION_CLIP_ALIASES = {
   ambush_pounce: ["pounce", "jump", "attack", "run"],
   confront_forward: ["confront", "idle_sit", "sit", "idle"],
   confront_stare: ["stare", "sit", "idle"],
-  litter_no_cover: ["sit", "idle"],
+  litter_approach: ["walk", "run"],
+  litter_jump_up: ["pounce", "jump", "idle"],
+  litter_enter: ["pounce", "sit", "idle"],
+  litter_inside: ["sit", "idle"],
+  litter_emerge: ["sit", "pounce", "idle"],
+  litter_scratch: ["groom", "dig", "scratch", "sit", "idle"],
+  litter_dismount: ["pounce", "jump", "walk", "idle"],
+  litter_no_cover: ["groom", "sit", "idle"],
   eaten_away: ["sad", "sit", "idle"],
 };
 

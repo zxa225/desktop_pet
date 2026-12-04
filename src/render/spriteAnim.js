@@ -1,3 +1,4 @@
+import * as THREE from "three";
 import { loadChromaTexture } from "./chromaTexture.js";
 
 const LOCOMOTION = new Set([
@@ -9,6 +10,7 @@ const LOCOMOTION = new Set([
   "aff_rub_feet",
   "hint_snack_box",
   "snack_approach",
+  "litter_approach",
 ]);
 
 /** Logical CatAgent action → looping clip name */
@@ -23,6 +25,9 @@ export function actionToClip(action) {
     case "swat":
     case "snack_jump":
     case "snack_dismount":
+    case "litter_jump_up":
+    case "litter_enter":
+    case "litter_dismount":
       return "pounce";
     case "hint_lick_bowl":
     case "food_bully":
@@ -30,8 +35,13 @@ export function actionToClip(action) {
       return "eat";
     case "sleep":
     case "idle_loaf":
-    case "litter_no_cover":
       return "sleep";
+    case "litter_scratch":
+    case "litter_no_cover":
+      return "scratch";
+    case "litter_emerge":
+      return "stand";
+    case "litter_inside":
     case "look_around":
     case "snack_sit":
       return "sit";
@@ -168,6 +178,158 @@ export async function loadClipLibrary(dir) {
   });
 
   await Promise.all([walkTask, ...loopTasks, ...transTasks]);
+
+/**
+ * Synthesize an 8-frame side-view right-front-paw scratching clip from walk0.
+ * Keeps hind legs + a full far supporting left leg planted while the foreground
+ * right front leg reaches forward-high, presses down onto the litter rim, and
+ * rakes backward in a smooth pawing cycle (never looks like paw-licking).
+ *
+ * @param {import("three").Texture} baseTex
+ * @param {string} dir
+ */
+function buildRightPawScratchClip(baseTex, dir) {
+  const srcCanvas = baseTex?.image;
+  if (!srcCanvas || !srcCanvas.width || !srcCanvas.height) return null;
+  const w = srcCanvas.width;
+  const h = srcCanvas.height;
+  const isR3d = /realistic3d/i.test(dir);
+  const legX0 = isR3d ? 0.618 : 0.6;
+  const legX1 = isR3d ? 0.728 : 0.72;
+
+  const srcCtx = srcCanvas.getContext("2d", { willReadFrequently: true });
+  if (!srcCtx) return null;
+  const srcData = srcCtx.getImageData(0, 0, w, h).data;
+
+  // 1) Extract full foreground right front leg + slightly shaded copy for far left leg
+  const pawCanvas = document.createElement("canvas");
+  pawCanvas.width = w;
+  pawCanvas.height = h;
+  const pawCtx = pawCanvas.getContext("2d");
+  const pawImg = pawCtx.createImageData(w, h);
+
+  const farCanvas = document.createElement("canvas");
+  farCanvas.width = w;
+  farCanvas.height = h;
+  const farCtx = farCanvas.getContext("2d");
+  const farImg = farCtx.createImageData(w, h);
+
+  const pX0 = Math.floor(w * legX0);
+  const pX1 = Math.ceil(w * legX1);
+  const pY0 = Math.floor(h * 0.56);
+  const pY1 = Math.ceil(h * 0.84);
+  const cx = (pX0 + pX1) * 0.5;
+  const rx = Math.max(1, (pX1 - pX0) * 0.5);
+
+  for (let y = pY0; y < pY1; y++) {
+    let tTop = Math.min(1, Math.max(0, (y - pY0) / (h * 0.13)));
+    tTop = tTop * tTop * (3 - 2 * tTop);
+    const lower = Math.min(1, Math.max(0, (y - h * 0.67) / (h * 0.05)));
+    for (let x = pX0; x < pX1; x++) {
+      const idx = (y * w + x) * 4;
+      const a0 = srcData[idx + 3];
+      if (a0 === 0) continue;
+      const edgeDist = 1 - Math.abs(x - cx) / rx;
+      const tSide = Math.min(1, Math.max(0, edgeDist / 0.18));
+      const a = Math.round(a0 * tTop * (lower + (1 - lower) * tSide));
+      if (a <= 2) continue;
+      const r = srcData[idx];
+      const g = srcData[idx + 1];
+      const b = srcData[idx + 2];
+
+      pawImg.data[idx] = r;
+      pawImg.data[idx + 1] = g;
+      pawImg.data[idx + 2] = b;
+      pawImg.data[idx + 3] = a;
+
+      farImg.data[idx] = Math.round(r * 0.9);
+      farImg.data[idx + 1] = Math.round(g * 0.89);
+      farImg.data[idx + 2] = Math.round(b * 0.88);
+      farImg.data[idx + 3] = a;
+    }
+  }
+  pawCtx.putImageData(pawImg, 0, 0);
+  farCtx.putImageData(farImg, 0, 0);
+
+  // 2) Erase original front legs below belly/chest curve from base body
+  const baseCanvas = document.createElement("canvas");
+  baseCanvas.width = w;
+  baseCanvas.height = h;
+  const baseCtx = baseCanvas.getContext("2d");
+  const baseImg = baseCtx.createImageData(w, h);
+  baseImg.data.set(srcData);
+
+  const eX0 = Math.floor(w * (legX0 - 0.02));
+  const eX1 = Math.ceil(w * 0.82);
+  const eY0 = Math.floor(h * 0.665);
+  const eY1 = Math.ceil(h * 0.86);
+  for (let y = eY0; y < eY1; y++) {
+    const tY = Math.min(1, (y - eY0) / (h * 0.04));
+    for (let x = eX0; x < eX1; x++) {
+      const idx = (y * w + x) * 4;
+      const a0 = baseImg.data[idx + 3];
+      if (a0 === 0) continue;
+      const tL = Math.min(1, (x - eX0) / (w * 0.025));
+      baseImg.data[idx + 3] = Math.round(Math.max(0, a0 * (1 - tY * tL)));
+    }
+  }
+  baseCtx.putImageData(baseImg, 0, 0);
+
+  // 3) Static body with plump far supporting left front leg planted
+  const bodyCanvas = document.createElement("canvas");
+  bodyCanvas.width = w;
+  bodyCanvas.height = h;
+  const bodyCtx = bodyCanvas.getContext("2d");
+  bodyCtx.drawImage(farCanvas, w * 0.048, -h * 0.008, w, h);
+  bodyCtx.drawImage(baseCanvas, 0, 0, w, h);
+
+  // 4) 8-frame rim-scratch paw trajectory around shoulder pivot
+  const poses = [
+    { deg: -44, dx: 0.014, dy: -0.014 },
+    { deg: -56, dx: 0.024, dy: -0.02 },
+    { deg: -34, dx: 0.016, dy: 0.002 },
+    { deg: -10, dx: 0.004, dy: 0.01 },
+    { deg: 12, dx: -0.008, dy: 0.008 },
+    { deg: 24, dx: -0.016, dy: 0.0 },
+    { deg: 4, dx: -0.004, dy: -0.008 },
+    { deg: -22, dx: 0.008, dy: -0.012 },
+  ];
+
+  const pivX = (legX0 + legX1) * 0.5 * w;
+  const pivY = h * 0.625;
+  const frames = poses.map((p) => {
+    const fc = document.createElement("canvas");
+    fc.width = w;
+    fc.height = h;
+    const fctx = fc.getContext("2d");
+    fctx.drawImage(bodyCanvas, 0, 0, w, h);
+    fctx.save();
+    fctx.translate(pivX + p.dx * w, pivY + p.dy * h);
+    fctx.rotate((p.deg * Math.PI) / 180);
+    fctx.translate(-pivX, -pivY);
+    fctx.drawImage(pawCanvas, 0, 0, w, h);
+    fctx.restore();
+
+    const tex = new THREE.CanvasTexture(fc);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.needsUpdate = true;
+    tex.userData.aspect = w / h;
+    return tex;
+  });
+
+  return {
+    frames,
+    loop: true,
+    fps: 11,
+    drive: "time",
+  };
+}
+
+  const scratchBase = clips.walk?.frames?.[0] || clips.stand?.frames?.[0];
+  if (scratchBase) {
+    const scratchClip = buildRightPawScratchClip(scratchBase, dir);
+    if (scratchClip) clips.scratch = scratchClip;
+  }
   return clips;
 }
 
