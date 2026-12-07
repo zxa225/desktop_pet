@@ -55,7 +55,8 @@ export class DuoDirector {
       this.startKenkenAmbush(now, cats);
     } else if (r < 0.0038 && now >= this.feederCooldownUntil) {
       // Reset / show feeder FIRST, then compute eat slots from the final position.
-      const feederX = worldCtx.prepareFeederMeal?.() ?? worldCtx.bowlX ?? window.innerWidth * 0.28;
+      const feederX = worldCtx.prepareFeederMeal?.();
+      if (feederX == null) return;
       this.startFeederBully(now, cats, feederX, false);
     } else if (r < 0.0052) {
       this.startMutualGroom(now, cats);

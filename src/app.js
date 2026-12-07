@@ -195,9 +195,45 @@ let feederHeldForMeal = false;
 let litterHeldForUse = false;
 let lastScrapeFxAt = 0;
 
+/** @type {Array<"feeder"|"snack"|"litter">} */
+const pendingPropQueue = [];
+
+/** Which prop session is currently occupying the desktop, including fade-out. */
+function activePropSession() {
+  const cats = presence.list();
+  if (feederHeldForMeal || props.feeder.isVisible() || cats.some(isFeederMealAction)) {
+    return "feeder";
+  }
+  if (snackHeldForPerch || props.snack.isVisible() || cats.some((c) => c.isSnackPerchAction)) {
+    return "snack";
+  }
+  if (litterHeldForUse || props.litter.isVisible() || cats.some((c) => c.isLitterAction)) {
+    return "litter";
+  }
+  return null;
+}
+
+/**
+ * Queue a prop to appear after the current session fully ends.
+ * Duplicate requests of the same prop are collapsed.
+ * @param {"feeder"|"snack"|"litter"} id
+ */
+function enqueueProp(id) {
+  if (!pendingPropQueue.includes(id)) pendingPropQueue.push(id);
+}
+
+/**
+ * @param {"feeder"|"snack"|"litter"} id
+ * @returns {boolean} true if this prop may start now
+ */
+function canStartProp(id) {
+  const busy = activePropSession();
+  return !busy || busy === id;
+}
+
 /**
  * Only one desktop prop may be visible at a time.
- * Showing feeder/snack/litter force-hides the other two and clears their sticky holds.
+ * Callers must wait until the current session ends before using this.
  * @param {"feeder"|"snack"|"litter"} id
  */
 function exclusiveProp(id) {
@@ -205,25 +241,14 @@ function exclusiveProp(id) {
     if (key === id) continue;
     prop.forceHide();
   }
-  if (id !== "feeder") feederHeldForMeal = false;
-  if (id !== "snack") snackHeldForPerch = false;
-  if (id !== "litter") litterHeldForUse = false;
+}
 
-  // Soft-cancel perch/litter if another prop takes the stage.
-  if (id !== "snack") {
-    const xs = presence.get?.("xiaoshazi");
-    if (xs?.isSnackPerchAction) {
-      xs.clearPerch?.();
-      if (!xs.dragging) xs.setAction?.("idle_sit", 1200);
-    }
-  }
-  if (id !== "litter") {
-    const kk = presence.get?.("kenken");
-    if (kk?.isLitterAction) {
-      kk.clearPerch?.();
-      if (!kk.dragging) kk.setAction?.("idle_sit", 1200);
-    }
-  }
+function flushPendingProps() {
+  if (activePropSession() || !pendingPropQueue.length) return;
+  const next = pendingPropQueue.shift();
+  if (next === "feeder") feedFood();
+  else if (next === "snack") feedSnack();
+  else if (next === "litter") triggerKenkenLitter();
 }
 
 props.feeder.el.addEventListener("click", () => feedFood());
@@ -289,6 +314,10 @@ function isFeederMealAction(cat) {
 
 /** Home the feeder, keep it sticky until the meal fully ends. */
 function prepareFeederMeal() {
+  if (!canStartProp("feeder")) {
+    enqueueProp("feeder");
+    return null;
+  }
   exclusiveProp("feeder");
   props.feeder.setSrc(FEEDER_FULL_SRC);
   props.feeder.resetX();
@@ -298,7 +327,12 @@ function prepareFeederMeal() {
 }
 
 function feedFood() {
+  if (!canStartProp("feeder")) {
+    enqueueProp("feeder");
+    return;
+  }
   const feederX = prepareFeederMeal();
+  if (feederX == null) return;
   props.feeder.pulse();
   const cats = presence.list();
   const primary = cats.find((c) => c.id === "kenken") || cats[0];
@@ -345,6 +379,10 @@ function placeLitterForCat(cat) {
     tx = catCenter + dir * walkDist;
   }
   tx = Math.max(margin, Math.min(w.width - margin, tx));
+  if (!canStartProp("litter")) {
+    enqueueProp("litter");
+    return null;
+  }
   exclusiveProp("litter");
   props.litter.el.classList.remove("dirty", "shaking");
   props.litter.setX(tx);
@@ -356,13 +394,22 @@ function placeLitterForCat(cat) {
 function triggerKenkenLitter() {
   const kk = presence.get("kenken");
   if (!kk || kk.dragging || kk.isLitterAction) return;
+  if (!canStartProp("litter")) {
+    enqueueProp("litter");
+    return;
+  }
   if (duo.active) duo.interrupt(presence.list());
   kk.toilet = 10;
   const litterX = placeLitterForCat(kk);
+  if (litterX == null) return;
   kk.startLitterUse(litterX, litterRimHeight());
 }
 
 function feedSnack() {
+  if (!canStartProp("snack")) {
+    enqueueProp("snack");
+    return;
+  }
   if (duo.active) duo.interrupt(presence.list());
   exclusiveProp("snack");
   props.snack.show(14000);
@@ -453,7 +500,17 @@ function tick(now) {
     litterX: props.litter.x(),
     litterRimH: litterRimHeight(),
     motionX: lastMotion.x,
+    canStartProp,
+    deferPropUntilFree: (id) => {
+      if (canStartProp(id)) return false;
+      enqueueProp(id);
+      return true;
+    },
     onNeedFeeder: (cat) => {
+      if (!canStartProp("feeder")) {
+        enqueueProp("feeder");
+        return;
+      }
       exclusiveProp("feeder");
       props.feeder.setSrc(FEEDER_EMPTY_SRC);
       if (cat) placeFeederBesideCat(cat);
@@ -461,6 +518,10 @@ function tick(now) {
       feederHeldForMeal = true;
     },
     onNeedSnack: () => {
+      if (!canStartProp("snack")) {
+        enqueueProp("snack");
+        return;
+      }
       exclusiveProp("snack");
       props.snack.show(14000);
       snackHeldForPerch = true;
@@ -537,6 +598,9 @@ function tick(now) {
   if (eater && props.feeder.isVisible()) {
     flipFeederTowardCat(eater);
   }
+
+  // After the current prop fully fades out, start the next queued session.
+  flushPendingProps();
 
   petRenderer.sync(cats, now / 1000);
   requestAnimationFrame(tick);

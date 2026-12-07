@@ -748,12 +748,20 @@ export class CatAgent {
     }
 
     if (this.id === "kenken" && this.hunger > 55 && Math.random() < 0.35) {
+      if (ctx.deferPropUntilFree?.("feeder")) {
+        this.setAction("idle_sit", rand(1600, 2800));
+        return;
+      }
       this.setAction("hint_lick_bowl", 3000);
       this.say("空的也要舔");
       ctx.onNeedFeeder?.(this);
       return;
     }
     if (this.id === "xiaoshazi" && this.hunger > 70 && Math.random() < 0.3) {
+      if (ctx.deferPropUntilFree?.("snack")) {
+        this.setAction("idle_sit", rand(1600, 2800));
+        return;
+      }
       const snackX = ctx.snackX ?? this.world.width * 0.72;
       const perchH = ctx.snackPerchH ?? Math.round(CAT_SIZE * 0.55);
       this.startSnackPerch(snackX, perchH);
@@ -762,6 +770,10 @@ export class CatAgent {
       return;
     }
     if (this.id === "kenken" && this.toilet > 80 && Math.random() < 0.25) {
+      if (ctx.deferPropUntilFree?.("litter")) {
+        this.setAction("idle_sit", rand(1600, 2800));
+        return;
+      }
       this.toilet = 10;
       const litterX = ctx.onLitterStart?.(this) ?? this.x + CAT_SIZE / 2;
       const rimH = ctx.litterRimH ?? Math.round(CAT_SIZE * 0.68);
