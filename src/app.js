@@ -650,10 +650,39 @@ function tick(now) {
   requestAnimationFrame(tick);
 }
 
+/** @returns {boolean} whether linkage should be turned on after the first paint */
+function applySavedSettings(saved) {
+  if (!saved || typeof saved !== "object") return false;
+  if (saved.presence === "solo_xiaoshazi" || saved.presence === "solo_kenken" || saved.presence === "duo") {
+    state.presence = saved.presence;
+  }
+  if (saved.style === "q" || saved.style === "realistic3d") {
+    state.visualStyle = saved.style;
+  }
+  if (saved.catSize === "small" || saved.catSize === "medium" || saved.catSize === "large") {
+    state.catSize = saved.catSize;
+  }
+  if (typeof saved.quiet === "boolean") state.quiet = saved.quiet;
+  if (saved.linkageActor === "xiaoshazi" || saved.linkageActor === "kenken") {
+    state.linkageActor = saved.linkageActor;
+  }
+  return Boolean(saved.linkage);
+}
+
 async function boot() {
+  let resumeLinkage = false;
+  if (window.petBridge?.getSettings) {
+    try {
+      resumeLinkage = applySavedSettings(await window.petBridge.getSettings());
+    } catch (err) {
+      console.error("读取本地配置失败", err);
+    }
+  }
+
   await applyPresence(state.presence);
   applyStyle(state.visualStyle);
   applyCatSize(state.catSize);
+  if (resumeLinkage) setLinkage(true);
   requestAnimationFrame(tick);
 
   setTimeout(() => hintEl.classList.add("fade"), 6000);

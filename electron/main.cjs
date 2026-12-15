@@ -7,6 +7,7 @@ const {
   ipcMain,
   nativeImage,
 } = require("electron");
+const fs = require("fs");
 const path = require("path");
 
 /** @type {BrowserWindow | null} */
@@ -24,6 +25,52 @@ const menuState = {
   /** @type {"xiaoshazi"|"kenken"} */
   linkageActor: "xiaoshazi",
 };
+
+const SETTINGS_KEYS = ["presence", "style", "catSize", "quiet", "linkage", "linkageActor"];
+
+function settingsPath() {
+  return path.join(app.getPath("userData"), "settings.json");
+}
+
+function loadSettings() {
+  try {
+    const raw = fs.readFileSync(settingsPath(), "utf8");
+    const data = JSON.parse(raw);
+    if (!data || typeof data !== "object") return;
+    if (data.presence === "solo_xiaoshazi" || data.presence === "solo_kenken" || data.presence === "duo") {
+      menuState.presence = data.presence;
+    }
+    if (data.style === "q" || data.style === "realistic3d") {
+      menuState.style = data.style;
+    }
+    if (data.catSize === "small" || data.catSize === "medium" || data.catSize === "large") {
+      menuState.catSize = data.catSize;
+    }
+    if (typeof data.quiet === "boolean") menuState.quiet = data.quiet;
+    if (typeof data.linkage === "boolean") menuState.linkage = data.linkage;
+    if (data.linkageActor === "xiaoshazi" || data.linkageActor === "kenken") {
+      menuState.linkageActor = data.linkageActor;
+    }
+  } catch {
+    // First launch or corrupt file — keep defaults.
+  }
+}
+
+function saveSettings() {
+  try {
+    const data = {};
+    for (const key of SETTINGS_KEYS) data[key] = menuState[key];
+    fs.writeFileSync(settingsPath(), `${JSON.stringify(data, null, 2)}\n`, "utf8");
+  } catch (err) {
+    console.error("[settings] save failed:", err?.message || err);
+  }
+}
+
+function snapshotSettings() {
+  const data = {};
+  for (const key of SETTINGS_KEYS) data[key] = menuState[key];
+  return data;
+}
 
 const PRELOAD = path.join(__dirname, "preload.cjs");
 const APP_ICON = path.join(__dirname, "..", "assets", "app-icon.png");
@@ -49,12 +96,26 @@ try {
 }
 
 function sendCommand(cmd) {
-  if (cmd?.type === "presence") menuState.presence = cmd.value;
-  if (cmd?.type === "style") menuState.style = cmd.value;
-  if (cmd?.type === "size") menuState.catSize = cmd.value;
-  if (cmd?.type === "quiet") menuState.quiet = Boolean(cmd.value);
+  let dirty = false;
+  if (cmd?.type === "presence") {
+    menuState.presence = cmd.value;
+    dirty = true;
+  }
+  if (cmd?.type === "style") {
+    menuState.style = cmd.value;
+    dirty = true;
+  }
+  if (cmd?.type === "size") {
+    menuState.catSize = cmd.value;
+    dirty = true;
+  }
+  if (cmd?.type === "quiet") {
+    menuState.quiet = Boolean(cmd.value);
+    dirty = true;
+  }
   if (cmd?.type === "linkage") {
     menuState.linkage = Boolean(cmd.value);
+    dirty = true;
     if (menuState.linkage) {
       startLinkageHook();
     } else {
@@ -63,7 +124,9 @@ function sendCommand(cmd) {
   }
   if (cmd?.type === "linkageActor") {
     menuState.linkageActor = cmd.value === "kenken" ? "kenken" : "xiaoshazi";
+    dirty = true;
   }
+  if (dirty) saveSettings();
   win?.webContents.send("pet:command", cmd);
   refreshTrayMenu();
 }
@@ -181,6 +244,10 @@ function createWindow() {
   });
   win.webContents.on("did-fail-load", (_e, code, desc, url) => {
     console.error("did-fail-load", code, desc, url);
+  });
+
+  win.webContents.on("did-finish-load", () => {
+    if (menuState.linkage) startLinkageHook();
   });
 
   win.loadFile(path.join(__dirname, "..", "src", "index.html"));
@@ -338,7 +405,7 @@ function buildTrayMenu() {
     {
       label: "外设联动",
       type: "checkbox",
-      checked: false,
+      checked: menuState.linkage,
       click: (item) => sendCommand({ type: "linkage", value: item.checked }),
     },
     {
@@ -371,6 +438,7 @@ function createTray() {
 }
 
 app.whenReady().then(() => {
+  loadSettings();
   createWindow();
   createTray();
 
@@ -387,6 +455,8 @@ app.on("window-all-closed", () => {
   stopLinkageHook();
   if (process.platform !== "darwin") app.quit();
 });
+
+ipcMain.handle("pet:get-settings", () => snapshotSettings());
 
 ipcMain.on("pet:set-ignore-mouse", (_event, ignore) => {
   if (!win) return;

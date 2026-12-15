@@ -1,6 +1,6 @@
 {
   "name": "tw-desktop-cats",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
   "description": "小傻子 & 肯肯 Windows 桌宠",
   "author": "desktop-pet",
@@ -57,6 +57,8 @@
       "installerIcon": "icon.ico",
       "uninstallerIcon": "icon.ico",
       "installerHeaderIcon": "icon.ico",
+      "include": "build/installer.nsh",
+      "warningsAsErrors": false,
       "installerLanguages": [
         "zh_CN"
       ],
