@@ -1,11 +1,13 @@
 {
   "name": "tw-desktop-cats",
-  "version": "0.2.0",
+  "version": "1.0.0",
   "private": true,
   "description": "小傻子 & 肯肯 Windows 桌宠",
   "author": "desktop-pet",
   "main": "electron/main.cjs",
   "scripts": {
+    "test": "node --test tests/*.test.mjs",
+    "test:render": "electron tests/desk-render.cjs",
     "start": "electron .",
     "dev": "electron .",
     "pack": "electron-builder --dir",
@@ -30,6 +32,10 @@
       "!**/放模型说明.txt"
     ],
     "asar": true,
+    "asarUnpack": [
+      "**/node_modules/uiohook-napi/**"
+    ],
+    "npmRebuild": false,
     "win": {
       "target": [
         {
@@ -66,6 +72,7 @@
   },
   "dependencies": {
     "pngjs": "^7.0.0",
-    "three": "^0.181.0"
+    "three": "^0.181.0",
+    "uiohook-napi": "^1.5.5"
   }
 }

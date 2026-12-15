@@ -20,18 +20,50 @@ const menuState = {
   style: "q",
   catSize: "small",
   quiet: false,
+  linkage: false,
+  /** @type {"xiaoshazi"|"kenken"} */
+  linkageActor: "xiaoshazi",
 };
 
 const PRELOAD = path.join(__dirname, "preload.cjs");
-
 const APP_ICON = path.join(__dirname, "..", "assets", "app-icon.png");
 
+/** @type {import("uiohook-napi").uIOhook | null} */
+let uhook = null;
+/** @type {Record<number, string>} */
+let keyLabels = {};
+let hookRunning = false;
+let lastMouseSendAt = 0;
+
+try {
+  const mod = require("uiohook-napi");
+  uhook = mod.uIOhook;
+  const UiohookKey = mod.UiohookKey || {};
+  for (const [name, code] of Object.entries(UiohookKey)) {
+    if (typeof code === "number" && keyLabels[code] == null) {
+      keyLabels[code] = name;
+    }
+  }
+} catch (err) {
+  console.error("[linkage] uiohook-napi unavailable:", err?.message || err);
+}
+
 function sendCommand(cmd) {
-  // Keep main-process menu state in sync before the renderer applies the change.
   if (cmd?.type === "presence") menuState.presence = cmd.value;
   if (cmd?.type === "style") menuState.style = cmd.value;
   if (cmd?.type === "size") menuState.catSize = cmd.value;
   if (cmd?.type === "quiet") menuState.quiet = Boolean(cmd.value);
+  if (cmd?.type === "linkage") {
+    menuState.linkage = Boolean(cmd.value);
+    if (menuState.linkage) {
+      startLinkageHook();
+    } else {
+      stopLinkageHook();
+    }
+  }
+  if (cmd?.type === "linkageActor") {
+    menuState.linkageActor = cmd.value === "kenken" ? "kenken" : "xiaoshazi";
+  }
   win?.webContents.send("pet:command", cmd);
   refreshTrayMenu();
 }
@@ -39,6 +71,78 @@ function sendCommand(cmd) {
 function refreshTrayMenu() {
   if (!tray) return;
   tray.setContextMenu(buildTrayMenu());
+}
+
+function windowClientPoint(screenX, screenY) {
+  if (!win) return { x: screenX, y: screenY };
+  const b = win.getBounds();
+  return { x: screenX - b.x, y: screenY - b.y };
+}
+
+function emitLinkage(payload) {
+  if (!menuState.linkage || !win || win.isDestroyed()) return;
+  win.webContents.send("pet:linkage-input", payload);
+}
+
+function startLinkageHook() {
+  if (!uhook || hookRunning) return;
+  try {
+    uhook.removeAllListeners("mousemove");
+    uhook.removeAllListeners("mousedown");
+    uhook.removeAllListeners("mouseup");
+    uhook.removeAllListeners("keydown");
+    uhook.removeAllListeners("keyup");
+
+    uhook.on("mousemove", (e) => {
+      const now = Date.now();
+      if (now - lastMouseSendAt < 16) return;
+      lastMouseSendAt = now;
+      const p = windowClientPoint(e.x, e.y);
+      emitLinkage({ kind: "mousemove", x: p.x, y: p.y });
+    });
+    uhook.on("mousedown", (e) => {
+      const p = windowClientPoint(e.x, e.y);
+      emitLinkage({ kind: "mousedown", x: p.x, y: p.y, button: e.button });
+    });
+    uhook.on("mouseup", (e) => {
+      const p = windowClientPoint(e.x, e.y);
+      emitLinkage({ kind: "mouseup", x: p.x, y: p.y, button: e.button });
+    });
+    uhook.on("keydown", (e) => {
+      emitLinkage({
+        kind: "keydown",
+        keycode: e.keycode,
+        label: keyLabels[e.keycode] || null,
+      });
+    });
+    uhook.on("keyup", (e) => {
+      emitLinkage({ kind: "keyup", keycode: e.keycode });
+    });
+
+    uhook.start();
+    hookRunning = true;
+  } catch (err) {
+    console.error("[linkage] hook start failed:", err?.message || err);
+    hookRunning = false;
+  }
+}
+
+function stopLinkageHook() {
+  if (!uhook || !hookRunning) {
+    hookRunning = false;
+    return;
+  }
+  try {
+    uhook.stop();
+    uhook.removeAllListeners("mousemove");
+    uhook.removeAllListeners("mousedown");
+    uhook.removeAllListeners("mouseup");
+    uhook.removeAllListeners("keydown");
+    uhook.removeAllListeners("keyup");
+  } catch (err) {
+    console.error("[linkage] hook stop failed:", err?.message || err);
+  }
+  hookRunning = false;
 }
 
 function createWindow() {
@@ -87,6 +191,46 @@ function createWindow() {
 }
 
 function buildTrayMenu() {
+  if (menuState.linkage) {
+    return Menu.buildFromTemplate([
+      {
+        label: "外设联动",
+        type: "checkbox",
+        checked: true,
+        click: (item) => {
+          if (!item.checked) sendCommand({ type: "linkage", value: false });
+          else refreshTrayMenu();
+        },
+      },
+      {
+        label: "联动角色",
+        submenu: [
+          {
+            label: "小傻子",
+            type: "radio",
+            checked: menuState.linkageActor === "xiaoshazi",
+            click: () => sendCommand({ type: "linkageActor", value: "xiaoshazi" }),
+          },
+          {
+            label: "肯肯",
+            type: "radio",
+            checked: menuState.linkageActor === "kenken",
+            click: () => sendCommand({ type: "linkageActor", value: "kenken" }),
+          },
+        ],
+      },
+      { type: "separator" },
+      {
+        label: "关闭联动",
+        click: () => sendCommand({ type: "linkage", value: false }),
+      },
+      {
+        label: "退出桌宠",
+        click: () => app.quit(),
+      },
+    ]);
+  }
+
   return Menu.buildFromTemplate([
     {
       label: "出场",
@@ -192,6 +336,12 @@ function buildTrayMenu() {
     },
     { type: "separator" },
     {
+      label: "外设联动",
+      type: "checkbox",
+      checked: false,
+      click: (item) => sendCommand({ type: "linkage", value: item.checked }),
+    },
+    {
       label: "安静模式",
       type: "checkbox",
       checked: menuState.quiet,
@@ -229,7 +379,12 @@ app.whenReady().then(() => {
   });
 });
 
+app.on("before-quit", () => {
+  stopLinkageHook();
+});
+
 app.on("window-all-closed", () => {
+  stopLinkageHook();
   if (process.platform !== "darwin") app.quit();
 });
 

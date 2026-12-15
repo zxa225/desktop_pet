@@ -179,6 +179,69 @@ html, body {
   opacity: 1;
 }
 
+body.linked :is(#stage3d, #props, #cats, #bubbles, #hint) {
+  visibility: hidden;
+}
+
+#desk {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 10;
+  pointer-events: none;
+}
+
+#desk canvas {
+  width: 100%;
+  height: 100%;
+  filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.25));
+}
+
+.desk-handle {
+  position: absolute;
+  inset: 6% 36% 28% 25%;
+  border-radius: 45% 45% 30% 30%;
+  pointer-events: auto;
+  touch-action: none;
+  cursor: grab;
+}
+
+.desk-handle:active {
+  cursor: grabbing;
+}
+
+.key-float {
+  position: absolute;
+  z-index: 30;
+  min-width: 18px;
+  padding: 2px 7px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.92);
+  color: #1a1a1a;
+  font-size: 13px;
+  font-weight: 700;
+  font-family: "Cascadia Code", "Consolas", "Microsoft YaHei", monospace;
+  pointer-events: none;
+  transform: translate(-50%, 0);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2);
+  animation: keyFloatUp 0.75s ease-out forwards;
+}
+
+@keyframes keyFloatUp {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, 6px) scale(0.85);
+  }
+  18% {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1.05);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -42px) scale(0.95);
+  }
+}
+
 @keyframes bob {
   0%, 100% { transform: translateY(0); }
   50% { transform: translateY(-5px); }

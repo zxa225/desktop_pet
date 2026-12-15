@@ -1,6 +1,7 @@
 import { CAT_SIZE, DEFAULT_STATE, feederCatSep, setCatSizePreset } from "./core/config.js";
 import { PresenceDirector } from "./core/PresenceDirector.js";
 import { DuoDirector } from "./core/DuoDirector.js";
+import { LinkageDirector } from "./core/LinkageDirector.js";
 import { PetRenderer } from "./render/PetRenderer.js";
 
 const catsLayer = document.getElementById("cats");
@@ -13,6 +14,7 @@ let pointerX = window.innerWidth / 2;
 let lastMotion = { x: pointerX, at: 0 };
 
 const petRenderer = new PetRenderer(stage3d);
+const linkage = new LinkageDirector(document.getElementById("desk"));
 
 function getWorld() {
   return {
@@ -59,7 +61,6 @@ function createProp(id, label, imgSrc, xRatio, sizeRatio = 0.78) {
     const w = getWorld();
     el.style.left = `${getX()}px`;
     el.style.top = "auto";
-    // Same projected ground line as the 3D cats.
     el.style.bottom = `${w.groundPad}px`;
     el.style.setProperty("--prop-h", `${Math.round(CAT_SIZE * sizeRatio)}px`);
   };
@@ -261,11 +262,42 @@ props.litter.el.addEventListener("click", () => {
 
 function broadcastMotion(x, reason) {
   lastMotion = { x, at: performance.now(), reason };
-  if (state.quiet) return;
+  if (state.quiet || state.linkage) return;
   const kk = presence.get("kenken");
   if (kk && !kk.busy && !kk.dragging && Math.random() < 0.85) {
     kk.goToMotion(x, "curious_check");
   }
+}
+
+function hideAllProps() {
+  pendingPropQueue.length = 0;
+  feederHeldForMeal = false;
+  snackHeldForPerch = false;
+  litterHeldForUse = false;
+  for (const prop of Object.values(props)) {
+    prop.forceHide();
+  }
+}
+
+function setLinkage(enable) {
+  if (state.linkage === enable) return;
+  state.linkage = enable;
+  document.body.classList.toggle("linked", enable);
+  if (enable) {
+    duo.interrupt(presence.list());
+    hideAllProps();
+    for (const cat of presence.list()) {
+      cat.clearPerch();
+      cat.setAction("idle_sit", 2000);
+      cat.syncDom();
+    }
+    document.getElementById("bubbles").replaceChildren();
+    linkage.show(state.linkageActor, state.visualStyle);
+  } else {
+    linkage.hide();
+    for (const cat of presence.list()) cat.setAction("idle_sit", 2000);
+  }
+  window.petBridge?.setIgnoreMouse?.(true);
 }
 
 /**
@@ -327,6 +359,7 @@ function prepareFeederMeal() {
 }
 
 function feedFood() {
+  if (state.linkage) return;
   if (!canStartProp("feeder")) {
     enqueueProp("feeder");
     return;
@@ -392,6 +425,7 @@ function placeLitterForCat(cat) {
 }
 
 function triggerKenkenLitter() {
+  if (state.linkage) return;
   const kk = presence.get("kenken");
   if (!kk || kk.dragging || kk.isLitterAction) return;
   if (!canStartProp("litter")) {
@@ -406,6 +440,7 @@ function triggerKenkenLitter() {
 }
 
 function feedSnack() {
+  if (state.linkage) return;
   if (!canStartProp("snack")) {
     enqueueProp("snack");
     return;
@@ -451,25 +486,29 @@ function applyCatSize(value) {
 }
 
 function updateMouseIgnore(e) {
+  if (linkage.drag) return;
   const hit = document.elementFromPoint(e.clientX, e.clientY);
-  const interactive = hit?.closest?.(".cat, .prop, #hint");
+  const interactive = hit?.closest?.(state.linkage ? ".desk-handle" : ".cat, .prop, #hint");
   window.petBridge?.setIgnoreMouse?.(!interactive);
 }
 
-window.addEventListener("pointermove", (e) => {
+// Electron's click-through forwarding delivers mouse moves, even over transparent pixels.
+window.addEventListener("mousemove", (e) => {
   pointerX = e.clientX;
   updateMouseIgnore(e);
   if (Math.random() < 0.01) broadcastMotion(e.clientX, "cursor");
 });
+window.addEventListener("pointerup", updateMouseIgnore);
 
 window.addEventListener("resize", () => {
   presence.resize();
   petRenderer.resize();
   Object.values(props).forEach((p) => p.place());
+  if (state.linkage) linkage.resize();
 });
 
 document.addEventListener("contextmenu", (e) => {
-  if (e.target.closest(".cat") || e.target.closest(".prop")) {
+  if (e.target.closest(".cat, .prop, .desk-handle")) {
     e.preventDefault();
     window.petBridge?.showMenu?.();
   }
@@ -491,6 +530,11 @@ function spawnLitterScrapeFx() {
 function tick(now) {
   const dt = Math.min(0.05, (now - lastTick) / 1000);
   lastTick = now;
+  if (state.linkage) {
+    linkage.update(now);
+    requestAnimationFrame(tick);
+    return;
+  }
 
   const ctx = {
     quiet: state.quiet,
@@ -616,16 +660,31 @@ async function boot() {
 
   // occasional ambient motion for kenken curiosity
   setInterval(() => {
-    if (state.quiet) return;
+    if (state.quiet || state.linkage) return;
     if (Math.random() < 0.4) {
       const x = 80 + Math.random() * (window.innerWidth - 160);
       broadcastMotion(x, "ambient");
     }
   }, 28000);
 
+  if (window.petBridge?.onLinkageInput) {
+    window.petBridge.onLinkageInput((ev) => linkage.onInput(ev));
+  }
+
   if (window.petBridge?.onCommand) {
     window.petBridge.onCommand(async (cmd) => {
       if (!cmd?.type) return;
+      if (cmd.type === "linkage") {
+        setLinkage(Boolean(cmd.value));
+        return;
+      }
+      if (cmd.type === "linkageActor") {
+        state.linkageActor = cmd.value === "kenken" ? "kenken" : "xiaoshazi";
+        if (state.linkage) linkage.show(state.linkageActor, state.visualStyle);
+        return;
+      }
+      // Linkage mode freezes feed / duo / quiet / presence switches from old menus.
+      if (state.linkage) return;
       if (cmd.type === "presence") await applyPresence(cmd.value);
       if (cmd.type === "style") applyStyle(cmd.value);
       if (cmd.type === "size") applyCatSize(cmd.value);

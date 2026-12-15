@@ -30,6 +30,9 @@ export const DEFAULT_STATE = {
   visualStyle: "q",
   catSize: "small",
   quiet: false,
+  linkage: false,
+  /** @type {"xiaoshazi"|"kenken"} */
+  linkageActor: "xiaoshazi",
 };
 
 /** 小 / 中 / 大供用户选择 */

@@ -1,0 +1,70 @@
+<!doctype html><meta charset="utf-8"><base href="../src/">
+<script type="importmap">{"imports":{"three":"../node_modules/three/build/three.module.js"}}</script>
+<canvas id="sheet" width="2400" height="1400"></canvas>
+<script type="module">
+import { DeskRenderer } from './render/DeskRenderer.js';
+import { deskLayout, forelegPose, deskInteractionPose } from './render/deskForelegs.js';
+const sheet = document.getElementById('sheet'), ctx = sheet.getContext('2d');
+ctx.fillStyle = '#dce5e7'; ctx.fillRect(0,0,2400,1400);
+const canvas = document.createElement('canvas'); canvas.width=600; canvas.height=480;
+const view = new DeskRenderer(canvas);
+const actors = [['xiaoshazi','q'],['xiaoshazi','realistic3d'],['kenken','q'],['kenken','realistic3d']];
+const poses = [{lifts:[22,0]}, {lifts:[0,22]}, {taps:[1,0]}, {reach:1,pressed:1,click:1,lifts:[0,22]}];
+window.failures=[];
+for(let row=0;row<actors.length;row++){
+  await view.setActor(...actors[row]); view.previous=null;
+  if(!view.art) throw Error('Missing portrait: '+actors[row].join('_'));
+  const art = view.art, layout = deskLayout(art);
+  const bodyPixels = art.body.getContext('2d').getImageData(0,0,art.body.width,art.body.height).data;
+  const floor = (art.legs[0].rows[3][1] + art.legs[1].rows[3][1])/2 - 32*art.body.height/1024;
+  let chestSamples = 0, chestHoles = 0, firstHole;
+  for(const leg of art.legs){
+    const sourcePixels=leg.image.getContext('2d').getImageData(0,0,leg.image.width,leg.image.height).data;
+    for(let y=Math.ceil(leg.rows[0][1]+50*art.body.height/1024);y<floor;y+=3){
+      for(let x=0;x<art.body.width;x+=3){
+        const i=(y*art.body.width+x)*4+3;
+        if(sourcePixels[i]!==255) continue;
+        chestSamples++;
+        if(bodyPixels[i]!==255){chestHoles++;firstHole??={x,y,alpha:bodyPixels[i]};}
+      }
+    }
+  }
+  if(chestSamples<100 || chestHoles) window.failures.push({actor:actors[row],chestSamples,chestHoles,firstHole});
+  const keyboardCenter = layout.y + layout.height / 2;
+  const mouseCenter = layout.mouse.top + layout.mouse.height / 2;
+  if(Math.abs(mouseCenter-keyboardCenter)>.01) window.failures.push({actor:actors[row],error:'devices are not aligned'});
+  if(layout.mouse.left+layout.mouse.width+14 >= layout.x) window.failures.push({actor:actors[row],error:'mouse overlaps keyboard'});
+  for (const side of [0,1]) {
+    const resting = deskInteractionPose(art);
+    const lifted = deskInteractionPose(art,{lifts:side ? [0,22] : [22,0]});
+    const a = forelegPose(art,side,resting.targets[side],0,0,resting.body);
+    const b = forelegPose(art,side,lifted.targets[side],22,0,lifted.body);
+    const raised = a.wrist.y - b.wrist.y;
+    if(raised<20) window.failures.push({actor:actors[row],side,raised,error:'keyboard stroke too small'});
+    const other = 1-side;
+    if(lifted.lifts[other]!==0) window.failures.push({actor:actors[row],side,error:'other paw also lifts'});
+  }
+  for (const reach of [.25,.5,.75,1]) {
+    for(const pressed of [0,1]) {
+      for (const dx of [-14,0,14]) for (const dy of [-9,0,9]) {
+        const pose=deskInteractionPose(art,{reach,dx,dy,pressed});
+        const {wrist,goal}=forelegPose(art,0,pose.targets[0],pose.lifts[0],pose.presses[0],pose.body);
+        const miss = Math.hypot(wrist.x-goal.x,wrist.y-goal.y);
+        // Keyboard targets stay fixed; only the mouse traverses this envelope.
+        if(miss > .25) window.failures.push({actor:actors[row],reach,pressed,dx,dy,miss});
+      }
+    }
+  }
+  for(let step=0;step<=60;step++) {
+    const reach=step/60;
+    view.draw(performance.now()+1000,{reach,lifts:[22*Math.abs(Math.sin(step)),22*Math.abs(Math.cos(step))],taps:[.7,.4],pressed:step%2,click:step%2,dx:14*Math.sin(step),dy:9*Math.cos(step)});
+  }
+  for(let col=0;col<poses.length;col++){
+    view.draw(performance.now()+1000,poses[col]);
+    ctx.drawImage(canvas, col*600, row*350);
+    ctx.fillStyle='#203840'; ctx.font='18px sans-serif';
+    ctx.fillText(actors[row].join(' / ')+' '+['left key lift','right key lift','left key press','mouse + right key'][col],col*600+20,row*350+28);
+  }
+}
+window.ready=true;
+</script>
